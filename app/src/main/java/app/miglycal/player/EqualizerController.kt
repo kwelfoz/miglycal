@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -136,12 +137,12 @@ object EqualizerController {
 
     private fun presetLevels(key: String): IntArray {
         val values = when (key) {
-            "bass_boost" -> listOf(1_000, 900, 700, 400, 100, 0, 0, 0, 0, 0)
+            "bass_boost" -> listOf(200, 300, 200, 100, 0, 0, 0, 0, 0, 0)
             "treble" -> listOf(0, 0, 0, 0, 0, 100, 300, 600, 900, 1_000)
-            "rock" -> listOf(600, 800, 400, 100, -200, -100, 200, 500, 700, 700)
-            "pop" -> listOf(0, 100, 300, 500, 600, 400, 100, 0, 100, 100)
+            "rock" -> listOf(150, 250, 150, -50, -100, 0, 150, 200, 150, 100)
+            "pop" -> listOf(0, 50, 150, 150, 100, 50, 0, 50, 100, 50)
             "bass_reducer" -> listOf(-1_000, -900, -700, -400, -100, 0, 0, 0, 0, 0)
-            "bass_voice" -> listOf(600, 500, 400, 200, 0, 300, 500, 300, 100, 0)
+            "bass_voice" -> listOf(150, 200, 150, 50, 0, 50, 150, 100, 50, 0)
             "voice" -> listOf(-500, -400, -200, 0, 300, 700, 900, 700, 200, 0)
             else -> List(frequencies.size) { 0 }
         }
@@ -196,6 +197,8 @@ private class MiglycalPcmEqualizer : BaseAudioProcessor() {
     @Volatile private var enabled = false
     @Volatile private var coefficients = emptyArray<Coefficients>()
     @Volatile private var resetRequested = true
+    @Volatile private var headroomGain = 1f
+    private val headroomMarginDb = 2.0f
 
     @Synchronized
     fun setSettings(enabled: Boolean, levelsMb: IntArray) {
@@ -277,6 +280,8 @@ private class MiglycalPcmEqualizer : BaseAudioProcessor() {
                     sample = filtered
                 }
 
+                // Reserve automatic headroom for the combined response of overlapping bands.
+                sample *= headroomGain
                 val pcm = (sample.coerceIn(-1f, 0.9999695f) * 32768f)
                     .roundToInt()
                     .coerceIn(-32768, 32767)
@@ -295,10 +300,11 @@ private class MiglycalPcmEqualizer : BaseAudioProcessor() {
     private fun rebuildCoefficients() {
         if (sampleRateHz <= 0) {
             coefficients = emptyArray()
+            headroomGain = 1f
             return
         }
 
-        coefficients = Array(centerFrequencies.size) { index ->
+        val nextCoefficients = Array(centerFrequencies.size) { index ->
             val nyquistSafeFrequency = min(
                 centerFrequencies[index].toFloat(),
                 sampleRateHz * 0.45f,
@@ -310,6 +316,46 @@ private class MiglycalPcmEqualizer : BaseAudioProcessor() {
                 q = 1.4f,
             )
         }
+        coefficients = nextCoefficients
+        headroomGain = calculateHeadroomGain(nextCoefficients, sampleRateHz)
+    }
+
+    /** Calculates the maximum combined filter response and attenuates it before PCM can clip. */
+    private fun calculateHeadroomGain(filters: Array<Coefficients>, sampleRate: Int): Float {
+        if (!enabled || filters.isEmpty()) return 1f
+
+        var maximumResponseDb = 0f
+        val highestFrequency = (sampleRate * 0.49f).coerceAtLeast(20.1f)
+        repeat(512) { point ->
+            val fraction = point / 511f
+            val frequency = 10f * (highestFrequency / 10f).pow(fraction)
+            val omega = (2.0 * PI * frequency / sampleRate).toFloat()
+            val cosOne = cos(omega)
+            val sinOne = sin(omega)
+            val cosTwo = cos(2f * omega)
+            val sinTwo = sin(2f * omega)
+            var responseDb = 0f
+
+            for (filter in filters) {
+                val numeratorReal = filter.b0 + filter.b1 * cosOne + filter.b2 * cosTwo
+                val numeratorImaginary = -filter.b1 * sinOne - filter.b2 * sinTwo
+                val denominatorReal = 1f + filter.a1 * cosOne + filter.a2 * cosTwo
+                val denominatorImaginary = -filter.a1 * sinOne - filter.a2 * sinTwo
+
+                val numeratorPower = numeratorReal * numeratorReal + numeratorImaginary * numeratorImaginary
+                val denominatorPower = denominatorReal * denominatorReal + denominatorImaginary * denominatorImaginary
+                val powerRatio = (numeratorPower / denominatorPower.coerceAtLeast(1e-12f))
+                    .coerceAtLeast(1e-12f)
+                responseDb += 10f * log10(powerRatio)
+            }
+
+            if (responseDb > maximumResponseDb) maximumResponseDb = responseDb
+        }
+
+        val attenuationDb = if (maximumResponseDb > 0.1f) {
+            maximumResponseDb + headroomMarginDb
+        } else 0f
+        return 10f.pow(-attenuationDb / 20f)
     }
 
     private fun peakingFilter(
