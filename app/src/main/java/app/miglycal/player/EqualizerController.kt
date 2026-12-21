@@ -5,6 +5,7 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.BaseAudioProcessor
+import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.nio.ByteOrder
@@ -36,6 +37,7 @@ data class EqualizerState(
  * android.media.audiofx implementation. This makes the controls affect Miglycal playback
  * consistently across devices and audio routes.
  */
+@OptIn(UnstableApi::class)
 object EqualizerController {
     private val frequencies = listOf(31, 62, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000)
     val presetKeys = listOf(
@@ -168,6 +170,7 @@ object EqualizerController {
 }
 
 /** Ten-band peaking-filter EQ operating on interleaved PCM 16-bit samples. */
+@OptIn(UnstableApi::class)
 private class MiglycalPcmEqualizer : BaseAudioProcessor() {
     private data class Coefficients(
         val b0: Float,
