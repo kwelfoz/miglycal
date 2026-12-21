@@ -37,7 +37,7 @@ data class EqualizerState(
  * consistently across devices and audio routes.
  */
 object EqualizerController {
-    private val frequencies = listOf(60, 230, 910, 3_600, 14_000)
+    private val frequencies = listOf(31, 62, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000)
     val presetKeys = listOf(
         "flat", "bass_boost", "treble", "rock", "pop",
         "bass_reducer", "bass_voice", "voice",
@@ -134,13 +134,13 @@ object EqualizerController {
 
     private fun presetLevels(key: String): IntArray {
         val values = when (key) {
-            "bass_boost" -> listOf(900, 700, 300, 0, 0)
-            "treble" -> listOf(0, 0, 200, 650, 900)
-            "rock" -> listOf(650, 300, -200, 500, 700)
-            "pop" -> listOf(-100, 300, 600, 400, 150)
-            "bass_reducer" -> listOf(-900, -700, -300, 0, 0)
-            "bass_voice" -> listOf(500, 250, 450, 250, 0)
-            "voice" -> listOf(-300, -200, 600, 400, 100)
+            "bass_boost" -> listOf(1_000, 900, 700, 400, 100, 0, 0, 0, 0, 0)
+            "treble" -> listOf(0, 0, 0, 0, 0, 100, 300, 600, 900, 1_000)
+            "rock" -> listOf(600, 800, 400, 100, -200, -100, 200, 500, 700, 700)
+            "pop" -> listOf(0, 100, 300, 500, 600, 400, 100, 0, 100, 100)
+            "bass_reducer" -> listOf(-1_000, -900, -700, -400, -100, 0, 0, 0, 0, 0)
+            "bass_voice" -> listOf(600, 500, 400, 200, 0, 300, 500, 300, 100, 0)
+            "voice" -> listOf(-500, -400, -200, 0, 300, 700, 900, 700, 200, 0)
             else -> List(frequencies.size) { 0 }
         }
         return values.map { it.coerceIn(MIN_LEVEL, MAX_LEVEL) }.toIntArray()
@@ -167,7 +167,7 @@ object EqualizerController {
     }
 }
 
-/** Five-band peaking-filter EQ operating on interleaved PCM 16-bit samples. */
+/** Ten-band peaking-filter EQ operating on interleaved PCM 16-bit samples. */
 private class MiglycalPcmEqualizer : BaseAudioProcessor() {
     private data class Coefficients(
         val b0: Float,
@@ -184,7 +184,7 @@ private class MiglycalPcmEqualizer : BaseAudioProcessor() {
         var y2 = 0f
     }
 
-    private val centerFrequencies = intArrayOf(60, 230, 910, 3_600, 14_000)
+    private val centerFrequencies = intArrayOf(31, 62, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000)
     private var gainsMb = IntArray(centerFrequencies.size)
     private var sampleRateHz = 0
     private var channelCount = 0
@@ -304,7 +304,7 @@ private class MiglycalPcmEqualizer : BaseAudioProcessor() {
                 frequencyHz = nyquistSafeFrequency,
                 sampleRateHz = sampleRateHz.toFloat(),
                 gainDb = if (enabled) gainsMb[index] / 100f else 0f,
-                q = 0.9f,
+                q = 1.4f,
             )
         }
     }
