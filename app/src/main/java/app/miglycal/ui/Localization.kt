@@ -166,7 +166,7 @@ fun localizeText(raw: String, language: String): String {
         "não foi possível ler o ficheiro" to "could not read the file",
         "não foi possível escrever no ficheiro" to "could not write the file",
         "não foram selecionados campos para alterar" to "no fields were selected for editing",
-        "stats" to "stats",
+        "estatísticas" to "stats",
         "fila de reprodução" to "playback queue",
         "a fila está vazia. escolhe uma faixa e usa [tocar a seguir]." to "the queue is empty. Choose a track and use [play next].",
         "a ordem pode ser alterada enquanto toca." to "you can reorder while playback continues.",
@@ -185,7 +185,7 @@ fun localizeText(raw: String, language: String): String {
         "equalizador" to "equalizer",
         "ligado" to "on",
         "desligado" to "off",
-        "bass + voz" to "bass + voice",
+        "bass boost + voz" to "bass boost + voice",
         "realçar voz" to "voice boost",
         "equalizador não disponível neste dispositivo." to "equalizer is not available on this device.",
         "Os ganhos e o número de bandas dependem do equalizador do Android neste dispositivo." to "Gain range and band count depend on this device's Android equalizer."
