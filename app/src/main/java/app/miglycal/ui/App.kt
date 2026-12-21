@@ -34,6 +34,7 @@ data class DTags(val track: Track) : Detail
 data class DArtist(val name: String) : Detail
 data class DAlbum(val name: String, val artist: String, val candidates: List<Track>) : Detail
 data class DAlbumTags(val album: String, val tracks: List<Track>) : Detail
+data object DQueue : Detail
 
 @Composable
 fun MiglycalApp(vm: AppViewModel, hasPermission: Boolean, requestPermission: () -> Unit) {
@@ -102,6 +103,7 @@ private fun MainShell(vm: AppViewModel) {
                         editTags = { tracks -> stack.add(DAlbumTags(d.name, tracks)) },
                     )
                     is DAlbumTags -> AlbumTagEditorScreen(vm, d.album, d.tracks) { pop() }
+                    DQueue -> QueueScreen(vm, back = { pop() })
                     null -> when (tab) {
                         "biblioteca" -> LibraryScreen(
                             vm,
@@ -112,6 +114,7 @@ private fun MainShell(vm: AppViewModel) {
                             openAlbum = ::openAlbum,
                         )
                         "playlists" -> PlaylistsScreen(vm) { stack.add(DPlaylist(it)) }
+                        "stats" -> StatsScreen()
                         else -> SettingsScreen(vm)
                     }
                 }
@@ -150,6 +153,7 @@ private fun MainShell(vm: AppViewModel) {
                         }
                     }
                 },
+                onQueue = { full = false; stack.add(DQueue) },
             )
         }
     }
