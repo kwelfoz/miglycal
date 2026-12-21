@@ -8,10 +8,13 @@ import android.provider.MediaStore
 import java.io.File
 
 object Library {
-    /** Lê todos os ficheiros .flac e .mp3 conhecidos pelo MediaStore. */
+    /**
+     * MediaStore indexes audio independently of its container. This deliberately avoids
+     * an MP3/FLAC-only filter; playback support still depends on Android's installed codecs.
+     */
     fun scan(ctx: Context): List<Track> {
         val uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val proj = arrayOf(
+        val projection = arrayOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.DATA,
             MediaStore.Audio.Media.TITLE,
@@ -19,39 +22,54 @@ object Library {
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.MIME_TYPE,
         )
-        val sel = "(${MediaStore.Audio.Media.DISPLAY_NAME} LIKE ? OR ${MediaStore.Audio.Media.DISPLAY_NAME} LIKE ?)"
-        val args = arrayOf("%.flac", "%.mp3")
-        val out = ArrayList<Track>()
+        val result = ArrayList<Track>()
 
-        fun clean(s: String?): String? = s?.takeIf { it.isNotBlank() && it != "<unknown>" }
+        fun clean(value: String?): String? =
+            value?.takeIf { it.isNotBlank() && it != "<unknown>" }
 
-        ctx.contentResolver.query(uri, proj, sel, args, "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC")?.use { c ->
-            val iId = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-            val iData = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
-            val iTitle = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-            val iArtist = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-            val iAlbum = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-            val iDur = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-            val iName = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
-            while (c.moveToNext()) {
-                val path = c.getString(iData) ?: continue
-                val displayName = c.getString(iName) ?: continue
-                if (!displayName.endsWith(".flac", true) && !displayName.endsWith(".mp3", true)) continue
-                val id = c.getLong(iId)
-                out += Track(
+        ctx.contentResolver.query(
+            uri,
+            projection,
+            null,
+            null,
+            "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC",
+        )?.use { cursor ->
+            val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+            val pathColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+            val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+            val artistColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+            val albumColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+            val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+            val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+            val mimeColumn = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+
+            while (cursor.moveToNext()) {
+                val path = cursor.getString(pathColumn) ?: continue
+                val displayName = cursor.getString(nameColumn) ?: continue
+                val mime = if (mimeColumn >= 0) cursor.getString(mimeColumn).orEmpty().lowercase() else ""
+                val extension = displayName.substringAfterLast('.', "").lowercase()
+                val knownAudioExtension = extension in AUDIO_EXTENSIONS
+
+                // Audio.Media normally contains audio only. The extra check protects against
+                // non-standard vendor MediaStore providers without rejecting unknown audio MIME.
+                if (!mime.startsWith("audio/") && !knownAudioExtension) continue
+
+                val id = cursor.getLong(idColumn)
+                result += Track(
                     id = id,
                     uri = ContentUris.withAppendedId(uri, id).toString(),
                     path = path,
                     folder = File(path).parent ?: "",
-                    title = clean(c.getString(iTitle)) ?: File(path).nameWithoutExtension,
-                    artist = clean(c.getString(iArtist)) ?: "desconhecido",
-                    album = clean(c.getString(iAlbum)) ?: "desconhecido",
-                    durationMs = c.getLong(iDur),
+                    title = clean(cursor.getString(titleColumn)) ?: File(path).nameWithoutExtension,
+                    artist = clean(cursor.getString(artistColumn)) ?: "desconhecido",
+                    album = clean(cursor.getString(albumColumn)) ?: "desconhecido",
+                    durationMs = cursor.getLong(durationColumn),
                 )
             }
         }
-        return out
+        return result
     }
 
     /** Converts a folder chosen with Android's system picker into its MediaStore path. */
@@ -72,4 +90,10 @@ object Library {
     fun shortPath(folder: String): String =
         folder.removePrefix("/storage/emulated/0/").removePrefix("/storage/emulated/0")
             .ifBlank { "/" }
+
+    private val AUDIO_EXTENSIONS = setOf(
+        "mp3", "flac", "m4a", "m4b", "mp4", "aac", "wav", "wave",
+        "ogg", "oga", "opus", "amr", "3gp", "3gpp", "ac3", "ec3",
+        "eac3", "ac4", "mka", "aif", "aiff", "aifc", "mid", "midi",
+    )
 }
