@@ -1,13 +1,14 @@
 package app.miglycal.player
 
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -52,7 +53,11 @@ class PlaybackService : MediaSessionService() {
         }
         setMediaNotificationProvider(notificationProvider)
 
-        val audioSessionId = Util.generateAudioSessionId(this)
+        // Generate the session through Android's AudioManager. Media3 1.4.1
+        // does not expose Util.generateAudioSessionId().
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val audioSessionId = audioManager.generateAudioSessionId()
+
         val player = ExoPlayer.Builder(this)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -64,7 +69,9 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
 
-        if (audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+        // AudioManager returns ERROR (-1) if generation fails. In that case,
+        // let ExoPlayer obtain its own session; playback must still work without EQ.
+        if (audioSessionId > 0) {
             player.setAudioSessionId(audioSessionId)
             EqualizerController.attach(this, audioSessionId)
         }
