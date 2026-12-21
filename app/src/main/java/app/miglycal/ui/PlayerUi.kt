@@ -197,7 +197,7 @@ private fun EqualizerPanel(vm: AppViewModel) {
         "rock" to "rock",
         "pop" to "pop",
         "bass_reducer" to "bass reducer",
-        "bass_voice" to "bass + voz",
+        "bass_voice" to "bass boost + voz",
         "voice" to "realçar voz",
     )
 
