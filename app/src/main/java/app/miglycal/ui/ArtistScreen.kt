@@ -36,20 +36,26 @@ import coil.compose.SubcomposeAsyncImageContent
 import coil.compose.AsyncImagePainter
 
 @Composable
-fun ArtistScreen(name: String, vm: AppViewModel, back: () -> Unit, openAlbum: (String, List<Track>) -> Unit = { _, _ -> }) {
+fun ArtistScreen(
+    name: String,
+    vm: AppViewModel,
+    back: () -> Unit,
+    openAlbum: (String, List<Track>) -> Unit = { _, _ -> },
+) {
     val p = LocalPal.current
     val tracks by vm.tracks.collectAsState()
     val player by vm.player.state.collectAsState()
     var info by remember(name) { mutableStateOf<ArtistInfo?>(null) }
     var loading by remember(name) { mutableStateOf(true) }
-    var expandedBio by remember(name) { mutableStateOf(false) }
 
     val localTracks = remember(tracks, name) {
         tracks.filter { track ->
             ArtistNames.split(track.artist).any { it.equals(name, ignoreCase = true) }
         }.sortedWith(compareBy<Track> { it.album.lowercase() }.thenBy { it.title.lowercase() })
     }
-    val albums = remember(localTracks) { localTracks.groupBy { AlbumNames.baseTitle(it.album).ifBlank { "álbum desconhecido" } } }
+    val albums = remember(localTracks) {
+        localTracks.groupBy { AlbumNames.baseTitle(it.album).ifBlank { "álbum desconhecido" } }
+    }
 
     LaunchedEffect(name) {
         loading = true
@@ -90,26 +96,17 @@ fun ArtistScreen(name: String, vm: AppViewModel, back: () -> Unit, openAlbum: (S
                 Spacer(Modifier.height(12.dp))
             }
             Txt(info?.name ?: name, color = p.accent, size = 21.sp, bold = true)
-            val bio = info?.bio.orEmpty()
-            if (bio.isNotBlank()) {
-                Section("about")
-                Txt(bio, size = 12.sp, maxLines = if (expandedBio) Int.MAX_VALUE else 4)
-                if (bio.length > 180) {
-                    Btn(if (expandedBio) "show less" else "read more", { expandedBio = !expandedBio })
-                }
-            } else if (loading) {
-                Txt("> loading artist information...", color = p.dim, size = 11.sp)
-            } else {
-                Txt("> no biography available.", color = p.dim, size = 11.sp)
+            if (loading && info == null) {
+                Txt("> a procurar fotografia...", color = p.dim, size = 11.sp)
             }
 
-            Section("in your library")
+            Section("na tua biblioteca")
             Txt(
                 "${localTracks.size} track(s) · ${albums.size} album(s)",
                 color = p.dim, size = 11.sp,
             )
             if (localTracks.isEmpty()) {
-                Txt("> no music by this artist was found in your selected folders.", color = p.dim, size = 11.sp)
+                Txt("> não foram encontradas músicas deste artista nas pastas selecionadas.", color = p.dim, size = 11.sp)
             } else {
                 albums.forEach { (album, albumTracks) ->
                     Section(album)
@@ -134,6 +131,7 @@ fun ArtistScreen(name: String, vm: AppViewModel, back: () -> Unit, openAlbum: (S
                             track = track,
                             playing = player.path == track.path,
                             onClick = { vm.playTracks(albumTracks, index) },
+                            menu = listOf("tocar a seguir" to { vm.playNext(track) }),
                         )
                         Rule()
                     }
