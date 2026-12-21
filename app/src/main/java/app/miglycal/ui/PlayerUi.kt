@@ -218,7 +218,7 @@ private fun EqualizerPanel(vm: AppViewModel) {
         }
 
         if (!state.available) {
-            Txt("> equalizador não disponível neste dispositivo.", color = p.dim, size = 11.sp)
+            Txt("> equalizador ainda não foi inicializado.", color = p.dim, size = 11.sp)
             return@Column
         }
 
@@ -248,7 +248,7 @@ private fun EqualizerPanel(vm: AppViewModel) {
             )
         }
         Txt(
-            "Os ganhos e o número de bandas dependem do equalizador do Android neste dispositivo.",
+            "Equalizador de 10 bandas aplicado directamente ao áudio do Miglycal.",
             color = p.dim,
             size = 9.sp,
         )
