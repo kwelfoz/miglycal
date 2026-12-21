@@ -11,6 +11,7 @@ import app.miglycal.data.Rep
 import app.miglycal.data.Store
 import app.miglycal.data.Track
 import app.miglycal.player.PlayerController
+import app.miglycal.player.EqualizerController
 import app.miglycal.ui.Accent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -191,6 +192,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun queueTracks(list: List<Track>) = player.enqueue(list)
 
+    fun playNext(track: Track) = player.playNext(listOf(track))
+
+    fun movePlaylistTrack(id: String, from: Int, to: Int) {
+        savePl(playlists.value.map { playlist ->
+            if (playlist.id != id || from !in playlist.paths.indices || to !in playlist.paths.indices) {
+                playlist
+            } else {
+                val reordered = playlist.paths.toMutableList()
+                val moved = reordered.removeAt(from)
+                reordered.add(to, moved)
+                playlist.copy(paths = reordered)
+            }
+        })
+    }
+
+    fun setEqualizerEnabled(value: Boolean) = EqualizerController.setEnabled(value)
+    fun setEqualizerPreset(value: String) = EqualizerController.setPreset(value)
+    fun setEqualizerBand(index: Int, value: Float) = EqualizerController.setBandLevel(index, value)
+
     fun playShuffled(list: List<Track>) {
         if (list.isEmpty()) return
         store.shuffle = true
@@ -206,7 +226,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             shuffle -> list.indices.random()
             else -> 0
         }
-        player.play(list, idx, shuffle, pl.repeat)
+        player.play(list, idx, shuffle, pl.repeat, playlistName = pl.name)
     }
 
     fun toggleShuffle() {
