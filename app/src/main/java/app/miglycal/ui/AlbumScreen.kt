@@ -165,6 +165,7 @@ fun AlbumScreen(
                         track = row.track,
                         playing = player.path == row.track.path,
                         onClick = { vm.playTracks(localTracks, index) },
+                        menu = listOf("tocar a seguir" to { vm.playNext(row.track) }),
                         showCover = false,
                     )
                     Rule()
