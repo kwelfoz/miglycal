@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -43,6 +44,7 @@ import app.miglycal.data.ArtistNames
 import app.miglycal.data.LoadedLyrics
 import app.miglycal.data.LyricsStore
 import app.miglycal.data.Rep
+import app.miglycal.player.EqualizerController
 import app.miglycal.data.TagIO
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -92,11 +94,12 @@ fun MiniPlayer(vm: AppViewModel, onOpen: () -> Unit) {
 // ----------------------------------------------------------------- leitor grande
 
 @Composable
-fun FullPlayer(vm: AppViewModel, onClose: () -> Unit, onTags: (String) -> Unit, onArtist: (String) -> Unit, onAlbum: () -> Unit) {
+fun FullPlayer(vm: AppViewModel, onClose: () -> Unit, onTags: (String) -> Unit, onArtist: (String) -> Unit, onAlbum: () -> Unit, onQueue: () -> Unit) {
     val p = LocalPal.current
     val st by vm.player.state.collectAsState()
     val pos by rememberPosition(vm, st.playing)
     var showLyrics by remember { mutableStateOf(false) }
+    var showEqualizer by remember { mutableStateOf(false) }
     val path = st.path
     val info by produceState<AudioInfo?>(null, path) {
         value = if (path == null) null else withContext(Dispatchers.IO) { TagIO.info(path) }
@@ -115,15 +118,19 @@ fun FullPlayer(vm: AppViewModel, onClose: () -> Unit, onTags: (String) -> Unit, 
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Btn("v", onClose)
             Txt("a tocar", color = p.dim, size = 11.sp, modifier = Modifier.weight(1f), align = TextAlign.Center)
-            Btn("letra", { showLyrics = !showLyrics }, active = showLyrics)
+        }
+        Flow(Modifier.fillMaxWidth()) {
+            Btn("fila", onQueue)
+            Btn("eq", { showEqualizer = !showEqualizer; showLyrics = false }, active = showEqualizer)
+            Btn("letra", { showLyrics = !showLyrics; showEqualizer = false }, active = showLyrics)
             Btn("tags", { path?.let(onTags) })
         }
 
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (showLyrics && path != null) {
-                LyricsView(path, pos) { vm.player.seekTo(it) }
-            } else {
-                CoverImage(path, Modifier.aspectRatio(1f))
+            when {
+                showLyrics && path != null -> LyricsView(path, pos) { vm.player.seekTo(it) }
+                showEqualizer -> EqualizerPanel(vm)
+                else -> CoverImage(path, Modifier.aspectRatio(1f))
             }
         }
 
@@ -174,6 +181,76 @@ fun FullPlayer(vm: AppViewModel, onClose: () -> Unit, onTags: (String) -> Unit, 
             size = 10.sp,
             align = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+        )
+    }
+}
+
+
+@Composable
+private fun EqualizerPanel(vm: AppViewModel) {
+    val p = LocalPal.current
+    val state by EqualizerController.state.collectAsState()
+    val labels = listOf(
+        "flat" to "flat",
+        "bass_boost" to "bass boost",
+        "treble" to "treble",
+        "rock" to "rock",
+        "pop" to "pop",
+        "bass_reducer" to "bass reducer",
+        "bass_voice" to "bass + voz",
+        "voice" to "realçar voz",
+    )
+
+    Column(
+        Modifier.fillMaxSize()
+            .background(p.surface)
+            .padding(horizontal = 10.dp)
+            .verticalScroll(rememberScrollState())
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Txt("equalizador", color = p.accent, bold = true, modifier = Modifier.weight(1f))
+            Btn(
+                if (state.enabled) "ligado" else "desligado",
+                { vm.setEqualizerEnabled(!state.enabled) },
+                active = state.enabled,
+                enabled = state.available,
+            )
+        }
+
+        if (!state.available) {
+            Txt("> equalizador não disponível neste dispositivo.", color = p.dim, size = 11.sp)
+            return@Column
+        }
+
+        Flow {
+            labels.forEach { (key, label) ->
+                Btn(label, { vm.setEqualizerPreset(key) }, active = state.preset == key, size = 10.sp)
+            }
+        }
+
+        state.bands.forEach { band ->
+            val frequency = if (band.frequencyHz >= 1000) {
+                "${band.frequencyHz / 1000} kHz"
+            } else "${band.frequencyHz} Hz"
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Txt(frequency, size = 10.sp, color = p.dim, modifier = Modifier.weight(1f))
+                Txt(
+                    String.format(java.util.Locale.US, "%.1f dB", band.level / 100f),
+                    size = 10.sp,
+                    color = p.text,
+                )
+            }
+            Slider(
+                value = band.level.toFloat(),
+                onValueChange = { vm.setEqualizerBand(band.index, it) },
+                onValueChangeFinished = { vm.commitEqualizerBands() },
+                valueRange = state.minLevel.toFloat()..state.maxLevel.toFloat(),
+            )
+        }
+        Txt(
+            "Os ganhos e o número de bandas dependem do equalizador do Android neste dispositivo.",
+            color = p.dim,
+            size = 9.sp,
         )
     }
 }
