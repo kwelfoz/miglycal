@@ -2,14 +2,16 @@ package app.miglycal.player
 
 import android.content.Context
 import android.content.Intent
-import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -53,12 +55,9 @@ class PlaybackService : MediaSessionService() {
         }
         setMediaNotificationProvider(notificationProvider)
 
-        // Generate the session through Android's AudioManager. Media3 1.4.1
-        // does not expose Util.generateAudioSessionId().
-        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val audioSessionId = audioManager.generateAudioSessionId()
+        EqualizerController.initialize(this)
 
-        val player = ExoPlayer.Builder(this)
+        val player = ExoPlayer.Builder(this, MiglycalRenderersFactory(this))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -68,13 +67,6 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
             .build()
-
-        // AudioManager returns ERROR (-1) if generation fails. In that case,
-        // let ExoPlayer obtain its own session; playback must still work without EQ.
-        if (audioSessionId > 0) {
-            player.setAudioSessionId(audioSessionId)
-            EqualizerController.attach(this, audioSessionId)
-        }
 
         session = MediaSession.Builder(this, player).build()
         statsStore = ListeningStatsStore(this)
@@ -94,12 +86,32 @@ class PlaybackService : MediaSessionService() {
         statsHandler.removeCallbacks(statsTicker)
         statsStore?.flush()
         statsStore = null
-        EqualizerController.release()
         session?.run {
             player.release()
             release()
         }
         session = null
+        EqualizerController.release()
         super.onDestroy()
+    }
+}
+
+/**
+ * Injects Miglycal's own EQ into the PCM stream. This avoids depending on OEM audiofx support
+ * and guarantees that slider/preset changes are processed by ExoPlayer before reaching output.
+ */
+@OptIn(UnstableApi::class)
+private class MiglycalRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean,
+    ): AudioSink? {
+        return DefaultAudioSink.Builder(context)
+            // Float output bypasses Media3's PCM processor chain.
+            .setEnableFloatOutput(false)
+            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            .setAudioProcessors(arrayOf(EqualizerController.audioProcessor))
+            .build()
     }
 }
