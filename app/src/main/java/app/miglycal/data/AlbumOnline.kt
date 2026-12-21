@@ -131,10 +131,16 @@ object AlbumOnline {
             }
         }
 
+        val hasFrontCover = runCatching {
+            val artwork = request("https://coverartarchive.org/release/$releaseId")
+            val images = artwork.optJSONArray("images") ?: JSONArray()
+            (0 until images.length()).any { images.optJSONObject(it)?.optBoolean("front") == true }
+        }.getOrDefault(false)
+
         AlbumInfo(
             name = releaseName,
             artist = releaseArtist,
-            imageUrl = "https://coverartarchive.org/release/$releaseId/front-250",
+            imageUrl = if (hasFrontCover) "https://coverartarchive.org/release/$releaseId/front-250" else null,
             releasedAt = release.optString("date").takeIf { it.isNotBlank() }
                 ?: candidate.optString("date").takeIf { it.isNotBlank() },
             genres = genres,
