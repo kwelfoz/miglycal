@@ -19,7 +19,7 @@ object Online {
 
     private fun get(url: String): ByteArray {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.setRequestProperty("User-Agent", "Miglycal/1.0 (android music player)")
+        c.setRequestProperty("User-Agent", "Miglycal/1.2.9 (https://github.com/kwelfoz/miglycal)")
         c.setRequestProperty("Accept", "application/json, image/*")
         c.connectTimeout = 10_000
         c.readTimeout = 20_000
