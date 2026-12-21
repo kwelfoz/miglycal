@@ -44,6 +44,12 @@ import app.miglycal.data.FuzzySearch
 import app.miglycal.data.Library
 import app.miglycal.data.Rep
 import app.miglycal.data.Track
+import app.miglycal.data.ListeningStatsSnapshot
+import app.miglycal.data.ListeningStat
+import app.miglycal.data.ListeningStatsStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 // ---------------------------------------------------------------- permissões
 
@@ -59,7 +65,7 @@ fun PermissionScreen(onRequest: () -> Unit) {
             BlinkCursor(30.sp)
         }
         Spacer(Modifier.size(16.dp))
-        Txt("> o miglycal precisa de acesso ao áudio do telemóvel para listar a tua música (flac e mp3).", color = p.dim)
+        Txt("> o miglycal precisa de acesso ao áudio do telemóvel para listar a tua música.", color = p.dim)
         Spacer(Modifier.size(16.dp))
         Btn("dar acesso", onRequest, active = true)
     }
@@ -144,6 +150,8 @@ fun LibraryScreen(
                         playing = st.path == t.path,
                         onClick = { vm.playTracks(visibleTracks, i) },
                         menu = listOf(
+                            "tocar a seguir" to { vm.playNext(t) },
+                            "adicionar à fila" to { vm.queueTracks(listOf(t)) },
                             "adicionar à playlist" to { addToPlaylist(listOf(t)) },
                             "editar etiquetas" to { openTags(t) },
                         ),
@@ -237,6 +245,8 @@ fun FolderScreen(
                         else vm.playTracks(visibleList, i)
                     },
                     menu = listOf(
+                        "tocar a seguir" to { vm.playNext(t) },
+                        "adicionar à fila" to { vm.queueTracks(listOf(t)) },
                         "adicionar à playlist" to { addToPlaylist(listOf(t)) },
                         "editar etiquetas" to { openTags(t) },
                     ),
@@ -355,6 +365,9 @@ fun PlaylistScreen(
                         playing = st.path == path,
                         onClick = { vm.playPlaylist(pl, startPath = path) },
                         menu = listOf(
+                            "tocar a seguir" to { vm.playNext(t) },
+                            "mover para cima" to { vm.movePlaylistTrack(pl.id, pl.paths.indexOf(path), pl.paths.indexOf(path) - 1) },
+                            "mover para baixo" to { vm.movePlaylistTrack(pl.id, pl.paths.indexOf(path), pl.paths.indexOf(path) + 1) },
                             "remover da playlist" to { vm.removeFromPlaylist(pl.id, path) },
                             "editar etiquetas" to { openTags(t) },
                         ),
@@ -409,6 +422,121 @@ fun AddToPlaylistDialog(vm: AppViewModel, tracks: List<Track>, onDone: () -> Uni
     }
 }
 
+
+// ---------------------------------------------------------- fila de reprodução
+
+@Composable
+fun QueueScreen(vm: AppViewModel, back: () -> Unit) {
+    val p = LocalPal.current
+    val player by vm.player.state.collectAsState()
+
+    Column(Modifier.fillMaxSize()) {
+        Prompt("fila de reprodução") { Btn("voltar", back) }
+        Txt(
+            "${player.queue.size} faixa(s) · a ordem pode ser alterada enquanto toca.",
+            color = p.dim,
+            size = 11.sp,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        Rule()
+        if (player.queue.isEmpty()) {
+            Txt("> a fila está vazia. escolhe uma faixa e usa [tocar a seguir].", color = p.dim, modifier = Modifier.padding(16.dp))
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
+            itemsIndexed(player.queue, key = { index, item -> "${item.path}#${index}" }) { index, item ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable { vm.player.playQueueItem(index) }
+                        .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Txt(
+                        if (index == player.queueIndex) ">" else (index + 1).toString(),
+                        color = if (index == player.queueIndex) p.accent else p.dim,
+                        modifier = Modifier.padding(end = 6.dp),
+                    )
+                    CoverImage(item.path, Modifier.size(42.dp))
+                    Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                        Txt(item.title, color = if (index == player.queueIndex) p.accent else p.text, bold = index == player.queueIndex, maxLines = 1)
+                        Txt(item.artist, color = p.dim, size = 10.sp, maxLines = 1)
+                        Txt(item.album, color = p.dim, size = 10.sp, maxLines = 1)
+                    }
+                    Column {
+                        Btn("↑", { vm.player.moveQueueItem(index, index - 1) }, enabled = index > 0, size = 10.sp)
+                        Btn("↓", { vm.player.moveQueueItem(index, index + 1) }, enabled = index < player.queue.lastIndex, size = 10.sp)
+                    }
+                    Btn("×", { vm.player.removeQueueItem(index) }, size = 12.sp)
+                }
+                Rule()
+            }
+        }
+    }
+}
+
+// --------------------------------------------------------------- estatísticas
+
+@Composable
+fun StatsScreen() {
+    val context = LocalContext.current.applicationContext
+    val p = LocalPal.current
+    var snapshot by remember { mutableStateOf(ListeningStatsSnapshot()) }
+
+    LaunchedEffect(context) {
+        while (true) {
+            snapshot = withContext(Dispatchers.IO) {
+                ListeningStatsStore(context).snapshot()
+            }
+            delay(2_500L)
+        }
+    }
+
+    fun formatTime(milliseconds: Long): String {
+        val totalMinutes = (milliseconds / 60_000L).coerceAtLeast(0L)
+        val hours = totalMinutes / 60L
+        val minutes = totalMinutes % 60L
+        return if (hours > 0L) "${hours}h ${minutes}min" else "${totalMinutes} min"
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Prompt("stats")
+        Rule()
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            Section("minutos ouvidos")
+            Txt(formatTime(snapshot.totalMs), color = p.accent, size = 25.sp, bold = true)
+            Txt(
+                "O tempo é contado apenas durante a reprodução. As estatísticas são guardadas neste dispositivo.",
+                color = p.dim,
+                size = 10.sp,
+            )
+            Spacer(Modifier.size(8.dp))
+            Section("mais ouvidos")
+            StatsLine("música mais ouvida", snapshot.tracks.firstOrNull(), ::formatTime)
+            StatsLine("artista mais ouvido", snapshot.artists.firstOrNull(), ::formatTime)
+            StatsLine("álbum mais ouvido", snapshot.albums.firstOrNull(), ::formatTime)
+            StatsLine("pasta mais ouvida", snapshot.folders.firstOrNull(), ::formatTime)
+            StatsLine("playlist mais ouvida", snapshot.playlists.firstOrNull(), ::formatTime)
+            Spacer(Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun StatsLine(
+    label: String,
+    item: ListeningStat?,
+    formatTime: (Long) -> String,
+) {
+    val p = LocalPal.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Txt(label, color = p.accent, size = 11.sp)
+            Txt(item?.name ?: "—", color = p.text, size = 12.sp, maxLines = 2)
+        }
+        Txt(item?.let { formatTime(it.listenedMs) } ?: "—", color = p.dim, size = 10.sp)
+    }
+    Rule()
+}
+
 // ---------------------------------------------------------------- definições
 
 @Composable
@@ -455,7 +583,7 @@ fun SettingsScreen(vm: AppViewModel) {
 
             Section("sobre")
             Txt("miglycal v${BuildConfig.VERSION_NAME}", color = p.dim)
-            Txt("flac // mp3", color = p.dim, size = 11.sp)
+            Txt("mp3 · flac · m4a · aac · wav · ogg · opus · amr", color = p.dim, size = 11.sp)
         }
     }
 }
