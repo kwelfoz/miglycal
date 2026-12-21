@@ -210,6 +210,11 @@ fun FolderScreen(
                     sel = if (allSelected) sel - visibleList.map { it.path }.toSet()
                     else sel + visibleList.map { it.path }
                 })
+                Btn("a seguir", {
+                    vm.player.playNext(visibleList.filter { it.path in sel })
+                    selecting = false
+                    sel = emptySet()
+                }, active = sel.isNotEmpty(), enabled = sel.isNotEmpty())
                 Btn("fila", {
                     vm.queueTracks(visibleList.filter { it.path in sel })
                     selecting = false
