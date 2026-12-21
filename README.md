@@ -1,50 +1,25 @@
 # Miglycal
 
-**Your local music player**
+Miglycal é um leitor de música Android focado numa biblioteca local, reprodução em segundo plano e uma interface escura de estilo terminal.
 
-Miglycal is an Android music player focused on your local music library. Keep your collection organised, explore your albums and artists, and enjoy your music without depending on a streaming service.
+## Funcionalidades
+- Biblioteca local por pastas, pesquisa e playlists editáveis.
+- Fila de reprodução: adicionar no fim ou tocar a seguir, saltar para uma faixa, remover e reordenar.
+- Estatísticas locais: tempo ouvido e faixas, artistas, álbuns, pastas e playlists mais ouvidos.
+- Equalizador Android com presets (Bass Boost, Treble, Rock, Pop, Bass Reducer, Bass + Voz e Realçar Voz) e ajuste por banda quando o dispositivo o suporta.
+- Leitura de formatos de áudio indexados pelo Android, incluindo MP3, FLAC, M4A/M4B, AAC, WAV, Ogg/Vorbis, Opus, AMR e outros formatos disponibilizados pelo MediaStore. A reprodução efetiva depende dos descodificadores disponíveis no dispositivo.
+- Capas locais, procura de capas, letras e edição de etiquetas.
+- Metadados de álbuns via MusicBrainz e capas via Cover Art Archive. Não são usadas biografias ou descrições online.
 
-## 🌐 Features
+## Requisitos
+- Android 8.0 (API 26) ou superior.
+- Acesso à biblioteca de áudio e às pastas escolhidas no primeiro arranque.
 
-- **Local music library** — Browse and play music stored on your device.
-- **Music organisation** — Explore your collection through folders, albums, artists and playlists.
-- **Metadata lookup** — Find additional information and artwork for your music online.
-- **Lyrics** — View available song lyrics.
-- **Search** — Find tracks, albums and artists across your library.
+## Compilação
+Abre o projeto no Android Studio ou executa:
 
-*Some features may depend on device compatibility or online metadata availability.*
+```bash
+./gradlew assembleDebug
+```
 
-## ⚙️ About
-
-Miglycal is made around a simple idea: your music should remain yours.
-
-No streaming subscription required. No need to upload your collection. Just your music on your device.
-
-## 🛠️ Built with
-
-- Android
-- Kotlin
-- Android Studio
-
-## 📦 Installation
-
-Download the latest available APK from the [Releases](https://github.com/kwelfoz/miglycal/releases) page.
-
-Install it on your Android device and grant the necessary permissions to access your music files.
-
-## 📄 License
-
-Miglycal is free and open-source software, licensed under the **GNU General Public License v3.0 or later**.
-
-See [`LICENSE`](LICENSE) for the full license text.
-
-## © Copyright
-
-Copyright © 2026 Kael Lopez.  
-Miglycal is an independent project developed by Kael Lopez.
-
----
-
-<p align="center">
-  Your music. Your way.
-</p>
+O APK de lançamento é assinado apenas com os segredos configurados no GitHub Actions. O keystore e as passwords não devem ser guardados no repositório.
