@@ -25,7 +25,7 @@ data class AlbumInfo(
 
 /**
  * Free album metadata from MusicBrainz and artwork from Cover Art Archive.
- * No Last.fm API key, biography or description endpoint is used.
+ * This lookup only returns release metadata and optional artwork.
  */
 object AlbumOnline {
     private const val USER_AGENT = "Miglycal/1.2.9 (https://github.com/kwelfoz/miglycal)"
