@@ -94,6 +94,6 @@ object Library {
     private val AUDIO_EXTENSIONS = setOf(
         "mp3", "flac", "m4a", "m4b", "mp4", "aac", "wav", "wave",
         "ogg", "oga", "opus", "amr", "3gp", "3gpp", "ac3", "ec3",
-        "eac3", "ac4", "mka", "aif", "aiff", "aifc", "mid", "midi",
+        "eac3", "ac4", "mka",
     )
 }
