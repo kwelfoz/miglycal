@@ -13,7 +13,7 @@ data class ArtistInfo(
     val imageUrl: String?,
 )
 
-/** Optional artist photo lookup. No biography or Last.fm API calls are made. */
+/** Optional artist photo lookup; no biography text is requested. */
 object ArtistOnline {
     private fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
 
