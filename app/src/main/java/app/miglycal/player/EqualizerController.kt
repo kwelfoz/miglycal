@@ -98,9 +98,19 @@ object EqualizerController {
         runCatching { equalizer.setBandLevel(index.toShort(), level.toShort()) }
             .onFailure { return }
         preset = "custom"
-        preferences?.edit()?.putString("preset", preset)?.apply()
-        saveLevels()
         publish()
+    }
+
+    @Synchronized
+    fun commitBandLevels() {
+        val equalizer = effect ?: return
+        val levels = (0 until equalizer.numberOfBands.toInt())
+            .map { equalizer.getBandLevel(it.toShort()).toInt() }
+            .joinToString(",")
+        preferences?.edit()
+            ?.putString("preset", "custom")
+            ?.putString("levels", levels)
+            ?.apply()
     }
 
     private fun applyPresetLocked(key: String) {
