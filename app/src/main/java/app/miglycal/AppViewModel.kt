@@ -210,6 +210,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setEqualizerEnabled(value: Boolean) = EqualizerController.setEnabled(value)
     fun setEqualizerPreset(value: String) = EqualizerController.setPreset(value)
     fun setEqualizerBand(index: Int, value: Float) = EqualizerController.setBandLevel(index, value)
+    fun commitEqualizerBands() = EqualizerController.commitBandLevels()
 
     fun playShuffled(list: List<Track>) {
         if (list.isEmpty()) return
