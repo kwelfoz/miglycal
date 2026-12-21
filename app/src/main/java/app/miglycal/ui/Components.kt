@@ -490,7 +490,7 @@ fun NavBar(current: String, onSelect: (String) -> Unit, modifier: Modifier = Mod
     Column(modifier.background(p.bg)) {
         Rule()
         Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            listOf("biblioteca", "playlists", "definições").forEach {
+            listOf("biblioteca", "playlists", "stats", "definições").forEach {
                 Btn(it, { onSelect(it) }, active = it == current)
             }
         }
