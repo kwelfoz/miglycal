@@ -29,8 +29,6 @@ data class AlbumInfo(
  */
 object AlbumOnline {
     private const val USER_AGENT = "Miglycal/1.2.9 (https://github.com/kwelfoz/miglycal)"
-    private val requestLock = Any()
-    private var lastMusicBrainzRequestAt = 0L
 
     private fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
     private fun normalise(value: String) = value.lowercase().filter { it.isLetterOrDigit() }
@@ -38,14 +36,7 @@ object AlbumOnline {
         value.replace("\\", "\\\\").replace("\"", "\\\"")
 
     private fun request(url: String, musicBrainz: Boolean = false): JSONObject {
-        if (musicBrainz) {
-            synchronized(requestLock) {
-                val now = System.currentTimeMillis()
-                val wait = 1_100L - (now - lastMusicBrainzRequestAt)
-                if (wait > 0) Thread.sleep(wait)
-                lastMusicBrainzRequestAt = System.currentTimeMillis()
-            }
-        }
+        if (musicBrainz) MusicBrainzRateLimiter.awaitSlot()
 
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.setRequestProperty("User-Agent", USER_AGENT)
