@@ -248,7 +248,7 @@ private fun EqualizerPanel(vm: AppViewModel) {
             )
         }
         Txt(
-            "Equalizador de 10 bandas aplicado directamente ao áudio do Miglycal.",
+            "Ganho compensado automaticamente para reduzir a distorção e o clipping.",
             color = p.dim,
             size = 9.sp,
         )
