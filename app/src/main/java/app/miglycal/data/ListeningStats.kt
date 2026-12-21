@@ -28,6 +28,7 @@ class ListeningStatsStore(context: Context) {
     private var data = runCatching {
         JSONObject(preferences.getString("data", "{}") ?: "{}")
     }.getOrElse { JSONObject() }
+    private var dirty = false
 
     fun record(mediaItem: MediaItem, deltaMs: Long) {
         if (deltaMs <= 0L) return
@@ -41,6 +42,7 @@ class ListeningStatsStore(context: Context) {
         val playlistName = metadata.extras?.getString(EXTRA_PLAYLIST_NAME).orEmpty()
 
         synchronized(lock) {
+            dirty = true
             data.put("total_ms", data.optLong("total_ms") + deltaMs)
             add("tracks", path, title, deltaMs)
             ArtistNames.split(artist).ifEmpty { listOf(artist) }.forEach { artistName ->
@@ -66,7 +68,9 @@ class ListeningStatsStore(context: Context) {
 
     fun flush() {
         synchronized(lock) {
+            if (!dirty) return
             preferences.edit().putString("data", data.toString()).apply()
+            dirty = false
         }
     }
 
