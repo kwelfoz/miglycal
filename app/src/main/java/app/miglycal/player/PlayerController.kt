@@ -142,7 +142,7 @@ class PlayerController(private val ctx: Context) {
     /** Adds tracks at the end of the current playback list. */
     fun enqueue(list: List<Track>) = withController { player ->
         if (list.isEmpty()) return@withController
-        val items = list.map(::mediaItem)
+        val items = list.map { mediaItem(it) }
         if (player.mediaItemCount == 0) {
             player.setMediaItems(items, 0, 0L)
             player.prepare()
@@ -155,7 +155,7 @@ class PlayerController(private val ctx: Context) {
     /** Inserts the selected tracks immediately after the current track. */
     fun playNext(list: List<Track>) = withController { player ->
         if (list.isEmpty()) return@withController
-        val items = list.map(::mediaItem)
+        val items = list.map { mediaItem(it) }
         if (player.mediaItemCount == 0 || player.currentMediaItemIndex == C.INDEX_UNSET) {
             player.setMediaItems(items, 0, 0L)
             player.prepare()
