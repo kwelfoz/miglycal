@@ -3,6 +3,7 @@ package app.miglycal.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -10,11 +11,19 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import app.miglycal.data.ListeningStatsStore
 import app.miglycal.data.Rep
 import app.miglycal.data.Track
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+
+data class QueueTrack(
+    val path: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+)
 
 data class PlayerState(
     val path: String? = null,
@@ -25,9 +34,11 @@ data class PlayerState(
     val shuffle: Boolean = false,
     val repeat: Int = Rep.OFF,
     val durationMs: Long = 0,
+    val queue: List<QueueTrack> = emptyList(),
+    val queueIndex: Int = -1,
 )
 
-/** Ponte entre a interface e o serviço de reprodução (MediaController). */
+/** Bridge between the UI and the background playback service. */
 class PlayerController(private val ctx: Context) {
     private var future: ListenableFuture<MediaController>? = null
     private var mc: MediaController? = null
@@ -43,12 +54,13 @@ class PlayerController(private val ctx: Context) {
     fun connect() {
         if (future != null) return
         val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
-        val f = MediaController.Builder(ctx, token).buildAsync()
-        future = f
-        f.addListener({
-            val c = runCatching { f.get() }.getOrNull() ?: return@addListener
-            mc = c
-            c.addListener(listener)
+        val controllerFuture = MediaController.Builder(ctx, token).buildAsync()
+        future = controllerFuture
+        controllerFuture.addListener({
+            val controller = runCatching { controllerFuture.get() }.getOrNull()
+                ?: return@addListener
+            mc = controller
+            controller.addListener(listener)
             push()
             pending?.invoke()
             pending = null
@@ -56,69 +68,137 @@ class PlayerController(private val ctx: Context) {
     }
 
     private fun push() {
-        val p = mc ?: return
-        val m = p.currentMediaItem
+        val player = mc ?: return
+        val current = player.currentMediaItem
+        val queue = (0 until player.mediaItemCount).mapNotNull { index ->
+            val item = runCatching { player.getMediaItemAt(index) }.getOrNull()
+                ?: return@mapNotNull null
+            val path = item.mediaId
+            if (path.isBlank()) return@mapNotNull null
+            QueueTrack(
+                path = path,
+                title = item.mediaMetadata.title?.toString().orEmpty(),
+                artist = item.mediaMetadata.artist?.toString().orEmpty(),
+                album = item.mediaMetadata.albumTitle?.toString().orEmpty(),
+            )
+        }
         _state.value = PlayerState(
-            path = m?.mediaId?.takeIf { it.isNotEmpty() },
-            title = m?.mediaMetadata?.title?.toString().orEmpty(),
-            artist = m?.mediaMetadata?.artist?.toString().orEmpty(),
-            album = m?.mediaMetadata?.albumTitle?.toString().orEmpty(),
-            playing = p.isPlaying,
-            shuffle = p.shuffleModeEnabled,
-            repeat = p.repeatMode,
-            durationMs = p.duration.takeIf { it != C.TIME_UNSET } ?: 0L,
+            path = current?.mediaId?.takeIf { it.isNotEmpty() },
+            title = current?.mediaMetadata?.title?.toString().orEmpty(),
+            artist = current?.mediaMetadata?.artist?.toString().orEmpty(),
+            album = current?.mediaMetadata?.albumTitle?.toString().orEmpty(),
+            playing = player.isPlaying,
+            shuffle = player.shuffleModeEnabled,
+            repeat = player.repeatMode,
+            durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L,
+            queue = queue,
+            queueIndex = player.currentMediaItemIndex,
         )
     }
 
-    private fun withMc(block: (MediaController) -> Unit) {
-        val c = mc
-        if (c != null) block(c) else pending = { mc?.let(block) }
+    private fun withController(block: (MediaController) -> Unit) {
+        val controller = mc
+        if (controller != null) block(controller)
+        else pending = { mc?.let(block) }
     }
 
-    private fun item(t: Track) = MediaItem.Builder()
-        .setMediaId(t.path)
-        .setUri(Uri.parse(t.uri))
-        .setMediaMetadata(
-            MediaMetadata.Builder()
-                .setTitle(t.title)
-                .setArtist(t.artist)
-                .setAlbumTitle(t.album)
-                .build()
+    private fun mediaItem(track: Track, playlistName: String? = null) =
+        MediaItem.Builder()
+            .setMediaId(track.path)
+            .setUri(Uri.parse(track.uri))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist)
+                    .setAlbumTitle(track.album)
+                    .setExtras(Bundle().apply {
+                        if (!playlistName.isNullOrBlank()) {
+                            putString(ListeningStatsStore.EXTRA_PLAYLIST_NAME, playlistName)
+                        }
+                    })
+                    .build()
+            )
+            .build()
+
+    fun play(
+        list: List<Track>,
+        start: Int,
+        shuffle: Boolean,
+        repeat: Int,
+        playlistName: String? = null,
+    ) = withController { player ->
+        if (list.isEmpty()) return@withController
+        player.shuffleModeEnabled = shuffle
+        player.repeatMode = repeat
+        player.setMediaItems(
+            list.map { mediaItem(it, playlistName) },
+            start.coerceIn(0, list.lastIndex),
+            0L,
         )
-        .build()
-
-    fun play(list: List<Track>, start: Int, shuffle: Boolean, repeat: Int) = withMc { p ->
-        if (list.isEmpty()) return@withMc
-        p.shuffleModeEnabled = shuffle
-        p.repeatMode = repeat
-        p.setMediaItems(list.map(::item), start.coerceIn(0, list.lastIndex), 0L)
-        p.prepare()
-        p.play()
+        player.prepare()
+        player.play()
     }
 
-    /** Appends selected tracks to the end of the current playback queue. */
-    fun enqueue(list: List<Track>) = withMc { p ->
-        if (list.isEmpty()) return@withMc
-        val items = list.map(::item)
-        if (p.mediaItemCount == 0) {
-            p.setMediaItems(items, 0, 0L)
-            p.prepare()
-            p.play()
+    /** Adds tracks at the end of the current playback list. */
+    fun enqueue(list: List<Track>) = withController { player ->
+        if (list.isEmpty()) return@withController
+        val items = list.map(::mediaItem)
+        if (player.mediaItemCount == 0) {
+            player.setMediaItems(items, 0, 0L)
+            player.prepare()
+            player.play()
         } else {
-            p.addMediaItems(p.mediaItemCount, items)
+            player.addMediaItems(player.mediaItemCount, items)
         }
     }
 
-    fun toggle() = withMc { if (it.isPlaying) it.pause() else it.play() }
-    fun next() = withMc { it.seekToNext() }
-    fun prev() = withMc { it.seekToPrevious() }
-    fun setShuffle(v: Boolean) = withMc { it.shuffleModeEnabled = v }
-    fun setRepeat(v: Int) = withMc { it.repeatMode = v }
-    fun seekTo(ms: Long) = withMc { it.seekTo(ms.coerceAtLeast(0)) }
+    /** Inserts the selected tracks immediately after the current track. */
+    fun playNext(list: List<Track>) = withController { player ->
+        if (list.isEmpty()) return@withController
+        val items = list.map(::mediaItem)
+        if (player.mediaItemCount == 0 || player.currentMediaItemIndex == C.INDEX_UNSET) {
+            player.setMediaItems(items, 0, 0L)
+            player.prepare()
+            player.play()
+        } else {
+            val insertionIndex = (player.currentMediaItemIndex + 1)
+                .coerceIn(0, player.mediaItemCount)
+            player.addMediaItems(insertionIndex, items)
+        }
+    }
 
-    fun seekFraction(f: Float) = withMc {
-        val d = it.duration
-        if (d != C.TIME_UNSET && d > 0) it.seekTo((d * f.coerceIn(0f, 1f)).toLong())
+    fun playQueueItem(index: Int) = withController { player ->
+        if (index in 0 until player.mediaItemCount) {
+            player.seekTo(index, C.TIME_UNSET)
+            player.play()
+        }
+    }
+
+    fun removeQueueItem(index: Int) = withController { player ->
+        if (index in 0 until player.mediaItemCount) player.removeMediaItem(index)
+    }
+
+    fun moveQueueItem(from: Int, to: Int) = withController { player ->
+        if (from in 0 until player.mediaItemCount &&
+            to in 0 until player.mediaItemCount &&
+            from != to
+        ) {
+            player.moveMediaItem(from, to)
+        }
+    }
+
+    fun toggle() = withController { if (it.isPlaying) it.pause() else it.play() }
+    fun next() = withController { it.seekToNext() }
+    fun prev() = withController { it.seekToPrevious() }
+    fun setShuffle(value: Boolean) = withController { it.shuffleModeEnabled = value }
+    fun setRepeat(value: Int) = withController { it.repeatMode = value }
+    fun seekTo(ms: Long) = withController { it.seekTo(ms.coerceAtLeast(0L)) }
+
+    fun seekFraction(fraction: Float) = withController { player ->
+        val duration = player.duration
+        if (duration != C.TIME_UNSET && duration > 0) {
+            player.seekTo((duration * fraction.coerceIn(0f, 1f)).toLong())
+        }
     }
 
     fun position(): Long = mc?.currentPosition ?: 0L
