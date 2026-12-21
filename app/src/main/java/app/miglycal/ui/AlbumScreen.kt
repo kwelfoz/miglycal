@@ -70,7 +70,6 @@ fun AlbumScreen(
     var info by remember(album, artist) { mutableStateOf<AlbumInfo?>(null) }
     var loading by remember(album, artist) { mutableStateOf(true) }
     var localCoverAvailable by remember(album, artist) { mutableStateOf(false) }
-    var expandedDescription by remember(album, artist) { mutableStateOf(false) }
 
     LaunchedEffect(album, artist, candidates) {
         loading = true
@@ -150,23 +149,8 @@ fun AlbumScreen(
                 }
             }
 
-            val description = info?.description.orEmpty()
-            if (description.isNotBlank()) {
-                Section("descrição")
-                Txt(
-                    description,
-                    size = 12.sp,
-                    maxLines = if (expandedDescription) Int.MAX_VALUE else 4,
-                )
-                if (description.length > 180) {
-                    Btn(
-                        if (expandedDescription) "mostrar menos" else "ler mais",
-                        { expandedDescription = !expandedDescription },
-                    )
-                }
-            } else if (loading) {
-                Section("last.fm")
-                Txt("> a carregar informações do álbum...", color = p.dim, size = 11.sp)
+            if (loading && info == null) {
+                Txt("> a procurar dados do álbum...", color = p.dim, size = 11.sp)
             }
 
             Section("tracklist")
