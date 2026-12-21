@@ -71,6 +71,7 @@ object Online {
         val fmt = if (digital) " AND format:\"Digital Media\"" else ""
         val artistPart = if (artist.isBlank()) "" else " AND artist:\"${esc(artist)}\""
         val q = "release:\"${esc(album)}\"$artistPart$fmt"
+        MusicBrainzRateLimiter.awaitSlot()
         val rels = JSONObject(text("https://musicbrainz.org/ws/2/release/?query=${enc(q)}&fmt=json&limit=8"))
             .optJSONArray("releases") ?: return emptyList()
         val out = mutableListOf<CoverCandidate>()
@@ -162,6 +163,7 @@ object Online {
                     val artistPart = if (artist.isBlank()) "" else " AND artist:\"${esc(artist)}\""
                     val q = "release:\"${esc(album)}\"$artistPart$format"
                     runCatching {
+                        MusicBrainzRateLimiter.awaitSlot()
                         val releases = JSONObject(
                             text("https://musicbrainz.org/ws/2/release/?query=${enc(q)}&fmt=json&limit=10")
                         ).optJSONArray("releases") ?: return@runCatching
@@ -177,6 +179,7 @@ object Online {
                     val artistPart = if (artist.isBlank()) "" else " AND artist:\"${esc(artist)}\""
                     val q = "recording:\"${esc(title)}\"$artistPart"
                     runCatching {
+                        MusicBrainzRateLimiter.awaitSlot()
                         val recordings = JSONObject(
                             text("https://musicbrainz.org/ws/2/recording/?query=${enc(q)}&fmt=json&limit=8")
                         ).optJSONArray("recordings") ?: return@runCatching
@@ -199,6 +202,7 @@ object Online {
                 val matches = mutableListOf<TagCandidate>()
                 for (releaseId in releaseIds.take(10)) {
                     val release = runCatching {
+                        MusicBrainzRateLimiter.awaitSlot()
                         JSONObject(text("https://musicbrainz.org/ws/2/release/$releaseId?inc=recordings+artist-credits+genres&fmt=json"))
                     }.getOrNull() ?: continue
 
