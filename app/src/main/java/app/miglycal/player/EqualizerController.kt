@@ -1,10 +1,20 @@
 package app.miglycal.player
 
 import android.content.Context
-import android.media.audiofx.Equalizer
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.AudioProcessor.AudioFormat
+import androidx.media3.common.audio.BaseAudioProcessor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 data class EqualizerBandState(
     val index: Int,
@@ -16,198 +26,317 @@ data class EqualizerState(
     val available: Boolean = false,
     val enabled: Boolean = false,
     val preset: String = "flat",
-    val minLevel: Int = -1500,
-    val maxLevel: Int = 1500,
+    val minLevel: Int = -1200,
+    val maxLevel: Int = 1200,
     val bands: List<EqualizerBandState> = emptyList(),
 )
 
-/** Wraps Android's built-in equalizer; no native library or extra APK dependency is added. */
+/**
+ * The EQ runs inside Media3's PCM pipeline instead of relying on the phone's optional
+ * android.media.audiofx implementation. This makes the controls affect Miglycal playback
+ * consistently across devices and audio routes.
+ */
 object EqualizerController {
+    private val frequencies = listOf(60, 230, 910, 3_600, 14_000)
     val presetKeys = listOf(
         "flat", "bass_boost", "treble", "rock", "pop",
         "bass_reducer", "bass_voice", "voice",
     )
 
+    private const val MIN_LEVEL = -1200
+    private const val MAX_LEVEL = 1200
+
     private val mutableState = MutableStateFlow(EqualizerState())
     val state: StateFlow<EqualizerState> = mutableState
 
-    private var effect: Equalizer? = null
+    private val processor = MiglycalPcmEqualizer()
+    val audioProcessor: AudioProcessor
+        get() = processor
+
     private var preferences: android.content.SharedPreferences? = null
-    private var minLevel = -1500
-    private var maxLevel = 1500
+    private var levels = IntArray(frequencies.size)
     private var preset = "flat"
     private var enabled = false
+    private var initialized = false
 
     @Synchronized
-    fun attach(context: Context, audioSessionId: Int) {
-        releaseLocked()
-        if (audioSessionId <= 0) return
-
+    fun initialize(context: Context) {
         preferences = context.applicationContext
             .getSharedPreferences("miglycal_equalizer", Context.MODE_PRIVATE)
-        try {
-            val equalizer = Equalizer(0, audioSessionId)
-            val range = equalizer.bandLevelRange
-            minLevel = range[0].toInt()
-            maxLevel = range[1].toInt()
-            effect = equalizer
-            enabled = preferences?.getBoolean("enabled", false) ?: false
-            preset = preferences?.getString("preset", "flat") ?: "flat"
 
-            val savedLevels = preferences?.getString("levels", "").orEmpty()
-                .split(',').mapNotNull { it.toIntOrNull() }
-            if (preset == "custom" && savedLevels.size == equalizer.numberOfBands.toInt()) {
-                savedLevels.forEachIndexed { index, value ->
-                    equalizer.setBandLevel(index.toShort(), value.coerceIn(minLevel, maxLevel).toShort())
-                }
-            } else {
-                applyPresetLocked(preset)
-            }
-            equalizer.enabled = enabled
-            publish()
-        } catch (_: Throwable) {
-            runCatching { effect?.release() }
-            effect = null
-            mutableState.value = EqualizerState()
+        enabled = preferences?.getBoolean("enabled", false) ?: false
+        preset = preferences?.getString("preset", "flat") ?: "flat"
+
+        val storedLevels = preferences?.getString("levels", "").orEmpty()
+            .split(',')
+            .mapNotNull { it.toIntOrNull() }
+
+        levels = if (preset == "custom" && storedLevels.size == frequencies.size) {
+            storedLevels.map { it.coerceIn(MIN_LEVEL, MAX_LEVEL) }.toIntArray()
+        } else {
+            if (preset !in presetKeys) preset = "flat"
+            presetLevels(preset)
         }
+
+        initialized = true
+        processor.setSettings(enabled, levels)
+        publish()
     }
 
     @Synchronized
     fun setEnabled(value: Boolean) {
         enabled = value
+        processor.setSettings(enabled, levels)
         preferences?.edit()?.putBoolean("enabled", value)?.apply()
-        runCatching { effect?.enabled = value }
         publish()
     }
 
+    /** Selecting a preset immediately activates it, rather than silently editing a disabled EQ. */
     @Synchronized
     fun setPreset(value: String) {
         if (value !in presetKeys) return
         preset = value
-        applyPresetLocked(value)
-        preferences?.edit()?.putString("preset", value)?.apply()
-        saveLevels()
+        levels = presetLevels(value)
+        enabled = true
+        processor.setSettings(enabled, levels)
+        preferences?.edit()
+            ?.putString("preset", value)
+            ?.putString("levels", levels.joinToString(","))
+            ?.putBoolean("enabled", true)
+            ?.apply()
         publish()
     }
 
+    /** Manual changes also turn the EQ on so the user hears the adjustment immediately. */
     @Synchronized
     fun setBandLevel(index: Int, value: Float) {
-        val equalizer = effect ?: return
-        if (index !in 0 until equalizer.numberOfBands.toInt()) return
-        val level = value.roundToInt().coerceIn(minLevel, maxLevel)
-        runCatching { equalizer.setBandLevel(index.toShort(), level.toShort()) }
-            .onFailure { return }
+        if (index !in levels.indices) return
+        levels = levels.copyOf()
+        levels[index] = value.roundToInt().coerceIn(MIN_LEVEL, MAX_LEVEL)
         preset = "custom"
+        enabled = true
+        processor.setSettings(enabled, levels)
+        preferences?.edit()
+            ?.putString("preset", "custom")
+            ?.putBoolean("enabled", true)
+            ?.apply()
         publish()
     }
 
     @Synchronized
     fun commitBandLevels() {
-        val equalizer = effect ?: return
-        val levels = (0 until equalizer.numberOfBands.toInt())
-            .map { equalizer.getBandLevel(it.toShort()).toInt() }
-            .joinToString(",")
         preferences?.edit()
             ?.putString("preset", "custom")
-            ?.putString("levels", levels)
+            ?.putString("levels", levels.joinToString(","))
+            ?.putBoolean("enabled", enabled)
             ?.apply()
     }
 
-    private fun applyPresetLocked(key: String) {
-        val equalizer = effect ?: return
-        for (index in 0 until equalizer.numberOfBands.toInt()) {
-            val hz = equalizer.getCenterFreq(index.toShort()) / 1000
-            val gain = when (key) {
-                "bass_boost" -> when {
-                    hz < 150 -> 850
-                    hz < 300 -> 600
-                    hz < 1000 -> 250
-                    else -> 0
-                }
-                "treble" -> when {
-                    hz >= 8000 -> 750
-                    hz >= 4000 -> 500
-                    hz >= 2000 -> 250
-                    else -> 0
-                }
-                "rock" -> when {
-                    hz < 150 -> 550
-                    hz < 500 -> 250
-                    hz < 2000 -> -100
-                    hz < 8000 -> 350
-                    else -> 500
-                }
-                "pop" -> when {
-                    hz < 150 -> -100
-                    hz < 500 -> 250
-                    hz < 1500 -> 350
-                    hz < 5000 -> 300
-                    else -> 150
-                }
-                "bass_reducer" -> when {
-                    hz < 120 -> -800
-                    hz < 300 -> -550
-                    hz < 600 -> -250
-                    else -> 0
-                }
-                "bass_voice" -> when {
-                    hz < 150 -> 500
-                    hz < 500 -> 250
-                    hz in 500..3500 -> 450
-                    hz >= 7000 -> 100
-                    else -> 0
-                }
-                "voice" -> when {
-                    hz < 200 -> -200
-                    hz in 500..3500 -> 600
-                    hz in 3501..7000 -> 250
-                    else -> 0
-                }
-                else -> 0
-            }.coerceIn(minLevel, maxLevel)
-            runCatching { equalizer.setBandLevel(index.toShort(), gain.toShort()) }
+    private fun presetLevels(key: String): IntArray {
+        val values = when (key) {
+            "bass_boost" -> listOf(900, 700, 300, 0, 0)
+            "treble" -> listOf(0, 0, 200, 650, 900)
+            "rock" -> listOf(650, 300, -200, 500, 700)
+            "pop" -> listOf(-100, 300, 600, 400, 150)
+            "bass_reducer" -> listOf(-900, -700, -300, 0, 0)
+            "bass_voice" -> listOf(500, 250, 450, 250, 0)
+            "voice" -> listOf(-300, -200, 600, 400, 100)
+            else -> List(frequencies.size) { 0 }
         }
-    }
-
-    private fun saveLevels() {
-        val equalizer = effect ?: return
-        val levels = (0 until equalizer.numberOfBands.toInt())
-            .map { equalizer.getBandLevel(it.toShort()).toInt() }
-            .joinToString(",")
-        preferences?.edit()?.putString("levels", levels)?.apply()
+        return values.map { it.coerceIn(MIN_LEVEL, MAX_LEVEL) }.toIntArray()
     }
 
     private fun publish() {
-        val equalizer = effect
-        if (equalizer == null) {
-            mutableState.value = EqualizerState()
-            return
-        }
-        val bands = runCatching {
-            (0 until equalizer.numberOfBands.toInt()).map { index ->
-                EqualizerBandState(
-                    index = index,
-                    frequencyHz = equalizer.getCenterFreq(index.toShort()) / 1000,
-                    level = equalizer.getBandLevel(index.toShort()).toInt(),
-                )
-            }
-        }.getOrDefault(emptyList())
         mutableState.value = EqualizerState(
-            available = bands.isNotEmpty(),
+            available = initialized,
             enabled = enabled,
             preset = preset,
-            minLevel = minLevel,
-            maxLevel = maxLevel,
-            bands = bands,
+            minLevel = MIN_LEVEL,
+            maxLevel = MAX_LEVEL,
+            bands = frequencies.mapIndexed { index, hz ->
+                EqualizerBandState(index, hz, levels[index])
+            },
         )
     }
 
     @Synchronized
-    fun release() = releaseLocked()
-
-    private fun releaseLocked() {
-        runCatching { effect?.release() }
-        effect = null
+    fun release() {
+        processor.setSettings(false, levels)
+        initialized = false
         mutableState.value = EqualizerState()
     }
+}
+
+/** Five-band peaking-filter EQ operating on interleaved PCM 16-bit samples. */
+private class MiglycalPcmEqualizer : BaseAudioProcessor() {
+    private data class Coefficients(
+        val b0: Float,
+        val b1: Float,
+        val b2: Float,
+        val a1: Float,
+        val a2: Float,
+    )
+
+    private class FilterState {
+        var x1 = 0f
+        var x2 = 0f
+        var y1 = 0f
+        var y2 = 0f
+    }
+
+    private val centerFrequencies = intArrayOf(60, 230, 910, 3_600, 14_000)
+    private var gainsMb = IntArray(centerFrequencies.size)
+    private var sampleRateHz = 0
+    private var channelCount = 0
+    private var filterStates = emptyArray<Array<FilterState>>()
+
+    @Volatile private var enabled = false
+    @Volatile private var coefficients = emptyArray<Coefficients>()
+    @Volatile private var resetRequested = true
+
+    @Synchronized
+    fun setSettings(enabled: Boolean, levelsMb: IntArray) {
+        this.gainsMb = levelsMb.copyOf()
+        this.enabled = enabled
+        rebuildCoefficients()
+        resetRequested = true
+    }
+
+    @Synchronized
+    override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT ||
+            inputAudioFormat.sampleRate <= 0 ||
+            inputAudioFormat.channelCount <= 0
+        ) {
+            sampleRateHz = 0
+            channelCount = 0
+            return AudioFormat.NOT_SET
+        }
+
+        sampleRateHz = inputAudioFormat.sampleRate
+        channelCount = inputAudioFormat.channelCount
+        rebuildCoefficients()
+        return inputAudioFormat
+    }
+
+    override fun onFlush() {
+        filterStates = createFilterStates(channelCount)
+        resetRequested = false
+    }
+
+    override fun onReset() {
+        sampleRateHz = 0
+        channelCount = 0
+        filterStates = emptyArray()
+        coefficients = emptyArray()
+        resetRequested = true
+    }
+
+    override fun queueInput(inputBuffer: java.nio.ByteBuffer) {
+        val byteCount = inputBuffer.remaining()
+        if (byteCount == 0) return
+
+        val source = inputBuffer.order(ByteOrder.nativeOrder())
+        val output = replaceOutputBuffer(byteCount).order(ByteOrder.nativeOrder())
+
+        val activeCoefficients = coefficients
+        val applyEq = enabled && activeCoefficients.size == centerFrequencies.size
+
+        if (!applyEq) {
+            output.put(source)
+        } else {
+            if (resetRequested || filterStates.size != channelCount) {
+                filterStates = createFilterStates(channelCount)
+                resetRequested = false
+            }
+
+            val channels = max(1, channelCount)
+            var sampleIndex = 0
+            while (source.remaining() >= 2) {
+                var sample = source.short.toFloat() / 32768f
+                val channel = sampleIndex % channels
+                val channelFilters = filterStates[channel]
+
+                for (band in activeCoefficients.indices) {
+                    val c = activeCoefficients[band]
+                    val f = channelFilters[band]
+                    val input = sample
+                    val filtered = c.b0 * input +
+                        c.b1 * f.x1 +
+                        c.b2 * f.x2 -
+                        c.a1 * f.y1 -
+                        c.a2 * f.y2
+
+                    f.x2 = f.x1
+                    f.x1 = input
+                    f.y2 = f.y1
+                    f.y1 = filtered
+                    sample = filtered
+                }
+
+                val pcm = (sample.coerceIn(-1f, 0.9999695f) * 32768f)
+                    .roundToInt()
+                    .coerceIn(-32768, 32767)
+                output.putShort(pcm.toShort())
+                sampleIndex++
+            }
+
+            // PCM16 buffers should be sample-aligned, but preserve any unexpected trailing byte.
+            if (source.hasRemaining()) output.put(source.get())
+        }
+
+        output.flip()
+    }
+
+    @Synchronized
+    private fun rebuildCoefficients() {
+        if (sampleRateHz <= 0) {
+            coefficients = emptyArray()
+            return
+        }
+
+        coefficients = Array(centerFrequencies.size) { index ->
+            val nyquistSafeFrequency = min(
+                centerFrequencies[index].toFloat(),
+                sampleRateHz * 0.45f,
+            ).coerceAtLeast(10f)
+            peakingFilter(
+                frequencyHz = nyquistSafeFrequency,
+                sampleRateHz = sampleRateHz.toFloat(),
+                gainDb = if (enabled) gainsMb[index] / 100f else 0f,
+                q = 0.9f,
+            )
+        }
+    }
+
+    private fun peakingFilter(
+        frequencyHz: Float,
+        sampleRateHz: Float,
+        gainDb: Float,
+        q: Float,
+    ): Coefficients {
+        if (kotlin.math.abs(gainDb) < 0.001f) {
+            return Coefficients(1f, 0f, 0f, 0f, 0f)
+        }
+
+        val a = 10.0.pow((gainDb / 40.0).toDouble()).toFloat()
+        val omega = (2.0 * PI * frequencyHz / sampleRateHz).toFloat()
+        val sinOmega = sin(omega)
+        val cosOmega = cos(omega)
+        val alpha = sinOmega / (2f * q)
+        val a0 = 1f + alpha / a
+
+        return Coefficients(
+            b0 = (1f + alpha * a) / a0,
+            b1 = (-2f * cosOmega) / a0,
+            b2 = (1f - alpha * a) / a0,
+            a1 = (-2f * cosOmega) / a0,
+            a2 = (1f - alpha / a) / a0,
+        )
+    }
+
+    private fun createFilterStates(channels: Int): Array<Array<FilterState>> =
+        Array(max(1, channels)) {
+            Array(centerFrequencies.size) { FilterState() }
+        }
 }
