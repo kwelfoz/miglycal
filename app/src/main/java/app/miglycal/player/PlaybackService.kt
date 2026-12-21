@@ -1,28 +1,58 @@
 package app.miglycal.player
 
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import androidx.media3.common.util.UnstableApi
 import app.miglycal.R
+import app.miglycal.data.ListeningStatsStore
 
-/** Serviço de reprodução em segundo plano (notificação + controlos no ecrã de bloqueio). */
+/** Background playback service, notification controls, equalizer and listening stats. */
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private var statsStore: ListeningStatsStore? = null
+    private val statsHandler = Handler(Looper.getMainLooper())
+    private var previousTick = 0L
+    private var previousFlush = 0L
+
+    private val statsTicker = object : Runnable {
+        override fun run() {
+            val now = SystemClock.elapsedRealtime()
+            val delta = if (previousTick == 0L) 0L
+                else (now - previousTick).coerceIn(0L, 3_000L)
+            val player = session?.player
+
+            if (delta > 0L && player?.isPlaying == true) {
+                player.currentMediaItem?.let { statsStore?.record(it, delta) }
+            }
+            if (now - previousFlush >= 5_000L) {
+                statsStore?.flush()
+                previousFlush = now
+            }
+
+            previousTick = now
+            statsHandler.postDelayed(this, 1_000L)
+        }
+    }
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
 
-        // Use a purpose-built monochrome symbol instead of the generic Android media icon.
         val notificationProvider = DefaultMediaNotificationProvider(this).apply {
             setSmallIcon(R.drawable.ic_stat_miglycal)
         }
         setMediaNotificationProvider(notificationProvider)
+
+        val audioSessionId = Util.generateAudioSessionId(this)
         val player = ExoPlayer.Builder(this)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -33,17 +63,31 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
             .build()
+
+        if (audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+            player.setAudioSessionId(audioSessionId)
+            EqualizerController.attach(this, audioSessionId)
+        }
+
         session = MediaSession.Builder(this, player).build()
+        statsStore = ListeningStatsStore(this)
+        previousTick = SystemClock.elapsedRealtime()
+        previousFlush = previousTick
+        statsHandler.postDelayed(statsTicker, 1_000L)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val p = session?.player
-        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) stopSelf()
+        val player = session?.player
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
     }
 
     override fun onDestroy() {
+        statsHandler.removeCallbacks(statsTicker)
+        statsStore?.flush()
+        statsStore = null
+        EqualizerController.release()
         session?.run {
             player.release()
             release()
