@@ -12,8 +12,8 @@ android {
         applicationId = "app.miglycal"
         minSdk = 26
         targetSdk = 35
-        versionCode = 131
-        versionName = "1.2.11-preview"
+        versionCode = 129
+        versionName = "1.2.9"
     }
 
     signingConfigs {
